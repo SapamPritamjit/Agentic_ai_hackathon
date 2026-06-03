@@ -1,0 +1,4 @@
+.env
+.env.example
+campusos_tasks.db
+credentials.json 

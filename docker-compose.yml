@@ -1,0 +1,22 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./campusos_memory:/app/campusos_memory
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+  frontend:
+    build: .
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      CAMPUSOS_API_URL: http://api:8000
+    depends_on:
+      - api
+    command: streamlit run frontend_streamlit/streamlit_app.py --server.address 0.0.0.0 --server.port 8501
