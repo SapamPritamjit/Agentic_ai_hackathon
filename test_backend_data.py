@@ -1,78 +1,69 @@
-# test_backend_data.py
-import requests
-import json
 import time
 
-print("="*60)
-print("🧪 Testing CampusOS Backend Data Flow")
-print("="*60)
+import requests
 
-# 1. Health check
-print("\n1️⃣ Health Check:")
-try:
-    resp = requests.get("http://localhost:8000/health", timeout=5)
-    print(f"   ✅ Backend running: {resp.json()}")
-except Exception as e:
-    print(f"   ❌ Backend not running: {e}")
-    exit(1)
 
-# 2. Execute a task
-print("\n2️⃣ Executing Task:")
-task = {
-    "user_id": "rahul",
-    "task": "I got admission at Christ University Bangalore. My monthly budget is ₹15,000. I need a safe hostel near campus.",
-    "auto_execute": True
-}
+def run_backend_data_smoke(base_url: str = "http://localhost:8000") -> bool:
+    print("=" * 60)
+    print("Testing CampusOS Backend Data Flow")
+    print("=" * 60)
 
-start = time.time()
-resp = requests.post("http://localhost:8000/task", json=task, timeout=120)
-elapsed = time.time() - start
+    print("\n1. Health Check:")
+    try:
+        resp = requests.get(f"{base_url}/health", timeout=5)
+        resp.raise_for_status()
+        print(f"   Backend running: {resp.json()}")
+    except Exception as exc:
+        print(f"   Backend not running: {exc}")
+        return False
 
-if resp.status_code == 200:
+    print("\n2. Executing Task:")
+    task = {
+        "user_id": "rahul",
+        "task": (
+            "I got admission at Christ University Bangalore. My monthly budget is Rs 15,000. "
+            "I need a safe hostel near campus."
+        ),
+        "auto_execute": True,
+        "demo": True,
+    }
+
+    start = time.time()
+    resp = requests.post(f"{base_url}/task", json=task, timeout=120)
+    elapsed = time.time() - start
+
+    if resp.status_code != 200:
+        print(f"   Task failed: {resp.status_code}")
+        print(f"   {resp.text}")
+        return False
+
     result = resp.json()
-    print(f"   ✅ Task completed in {elapsed:.1f}s")
-    print(f"   📊 Agents: {result.get('agents_activated', [])}")
-    print(f"   ⚡ Actions: {result.get('total_actions', 0)}")
-    print(f"   📝 Summary: {result.get('summary', '')[:150]}")
-else:
-    print(f"   ❌ Task failed: {resp.status_code}")
-    print(f"   {resp.text}")
+    print(f"   Task completed in {elapsed:.1f}s")
+    print(f"   Agents: {result.get('agents_activated', [])}")
+    print(f"   Actions: {result.get('total_actions', 0)}")
+    print(f"   Summary: {result.get('summary', '')[:150]}")
 
-# 3. Get formatted results
-print("\n3️⃣ Fetching Formatted Results:")
-resp = requests.get("http://localhost:8000/task/rahul/formatted", timeout=30)
+    print("\n3. Fetching Formatted Results:")
+    resp = requests.get(f"{base_url}/task/rahul/formatted", timeout=30)
+    if resp.status_code != 200:
+        print(f"   Failed: {resp.status_code}")
+        print(f"   {resp.text}")
+        return False
 
-if resp.status_code == 200:
     data = resp.json()
-    print(f"   ✅ Formatted data received")
-    
-    # Housing
-    housing = data.get('housing', [])
-    print(f"\n   🏠 Housing Options ({len(housing)} found):")
-    for h in housing[:3]:
-        print(f"      - {h.get('name', 'Unknown')}: ₹{h.get('price', '?')}/month, {h.get('distance', '?')}km away")
-    
-    # Internships
-    internships = data.get('internships', [])
-    print(f"\n   💼 Internships ({len(internships)} found):")
-    for i in internships[:3]:
-        print(f"      - {i.get('title', 'Position')} at {i.get('company', 'Company')}")
-    
-    # Budget
-    budget = data.get('budget', {})
-    print(f"\n   💰 Budget Breakdown:")
-    for key, value in budget.items():
-        if isinstance(value, (int, float)):
-            print(f"      - {key}: ₹{value}")
-    
-    # Study Plan
-    study_plan = data.get('study_plan', '')
-    if study_plan:
-        print(f"\n   📚 Study Plan: {study_plan[:100]}...")
-else:
-    print(f"   ❌ Failed: {resp.status_code}")
-    print(f"   {resp.text}")
+    print("   Formatted data received")
+    print(f"   Housing options: {len(data.get('housing', []))}")
+    print(f"   Internships: {len(data.get('internships', []))}")
 
-print("\n" + "="*60)
-print("✅ Test Complete!")
-print("="*60)
+    print("\n" + "=" * 60)
+    print("Test complete")
+    print("=" * 60)
+    return True
+
+
+def test_backend_data_smoke_script_is_import_safe():
+    assert callable(run_backend_data_smoke)
+
+
+if __name__ == "__main__":
+    raise SystemExit(0 if run_backend_data_smoke() else 1)

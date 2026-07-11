@@ -201,6 +201,68 @@ def generate_career(ctx: UserContext) -> dict:
 
 def generate_academic(ctx: UserContext) -> dict:
     course = ctx.course or "your course"
+    if "mba" in course.lower() or "management" in course.lower():
+        return {
+            "title": "30-Day AI/ML Upskilling Plan for MBA Students",
+            "total_days": 30,
+            "daily_hours": 3,
+            "recommended_courses": [
+                {
+                    "name": "Machine Learning Specialization",
+                    "provider": "DeepLearning.AI / Stanford Online",
+                    "why": "Best foundation for supervised learning, model evaluation, and practical ML vocabulary.",
+                    "priority": "high",
+                },
+                {
+                    "name": "Google Data Analytics or IBM Data Analyst Professional Certificate",
+                    "provider": "Coursera",
+                    "why": "Builds SQL, dashboards, and business analytics skills useful for MBA internships.",
+                    "priority": "high",
+                },
+                {
+                    "name": "AI for Everyone",
+                    "provider": "DeepLearning.AI",
+                    "why": "Connects AI strategy, product thinking, and business use cases.",
+                    "priority": "medium",
+                },
+            ],
+            "weeks": [
+                {
+                    "week": 1,
+                    "topics": ["Python basics", "Pandas", "Business datasets"],
+                    "goals": ["Clean one sales/marketing dataset", "Publish notebook on GitHub"],
+                },
+                {
+                    "week": 2,
+                    "topics": ["Statistics", "Regression", "Classification"],
+                    "goals": ["Build churn or demand prediction model", "Explain metrics in business terms"],
+                },
+                {
+                    "week": 3,
+                    "topics": ["SQL", "Power BI/Tableau", "Model storytelling"],
+                    "goals": ["Create dashboard", "Write 1-page insight memo"],
+                },
+                {
+                    "week": 4,
+                    "topics": ["ML project", "Resume", "Interview prep"],
+                    "goals": ["Finish portfolio project", "Apply to analytics/AI product internships"],
+                },
+            ],
+            "daily_routine": {
+                "morning": "Python or SQL practice (60m)",
+                "afternoon": "Course lesson + notes (60m)",
+                "evening": "Portfolio project or dashboard (60m)",
+            },
+            "priority_topics": [
+                {"name": "Python for data analysis", "importance": "high", "hours": 12},
+                {"name": "SQL and dashboards", "importance": "high", "hours": 10},
+                {"name": "ML basics for business decisions", "importance": "high", "hours": 12},
+            ],
+            "tips": [
+                f"Use {ctx.university or 'your university'} projects to frame AI/ML as business impact.",
+                "Target analytics, AI product, growth, and operations internships first.",
+            ],
+        }
     return {
         "title": f"30-Day Study Plan — {course}",
         "total_days": 30,

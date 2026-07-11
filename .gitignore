@@ -2,3 +2,6 @@
 .env.example
 campusos_tasks.db
 credentials.json 
+__pycache__/
+*.py[cod]
+.venv/

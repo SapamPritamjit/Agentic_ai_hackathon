@@ -30,8 +30,6 @@ class ProviderStatus(Enum):
 class ProviderType(Enum):
     """Type of LLM provider."""
     GROQ = "groq"
-    OPENAI = "openai"
-    OLLAMA = "ollama"
     MOCK = "mock"
 
 
@@ -269,48 +267,6 @@ class GroqProvider(LLMProvider):
             return data["choices"][0]["message"]["content"]
 
 
-class OpenAIProvider(LLMProvider):
-    """OpenAI LLM provider."""
-    
-    async def _call_impl(
-        self,
-        model: str,
-        prompt: str,
-        system: str,
-        temperature: float,
-        max_tokens: int,
-    ) -> str:
-        settings = get_settings()
-        limits = httpx.Limits(max_keepalive_connections=5, max_connections=10)
-        prompt = prompt[: settings.max_prompt_chars]
-        
-        async with httpx.AsyncClient(timeout=self.config.timeout_seconds, limits=limits) as client:
-            response = await client.post(
-                self.config.base_url,
-                headers={
-                    "Authorization": f"Bearer {self.config.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": system},
-                        {"role": "user", "content": prompt},
-                    ],
-                    "temperature": temperature,
-                    "max_tokens": max_tokens,
-                },
-            )
-            response.raise_for_status()
-            
-            data = response.json()
-            if "choices" not in data:
-                msg = data.get("error", {}).get("message", "Unknown OpenAI error")
-                raise RuntimeError(msg)
-            
-            return data["choices"][0]["message"]["content"]
-
-
 class MockProvider(LLMProvider):
     """Mock LLM provider for fallback."""
     
@@ -360,22 +316,6 @@ class LLMProviderRouter:
             )
             self.providers.append(GroqProvider(groq_config))
         
-        # OpenAI provider (secondary)
-        openai_key = get_settings().groq_api_key  # Reuse for now, should be separate
-        if openai_key:
-            openai_config = ProviderConfig(
-                provider_type=ProviderType.OPENAI,
-                name="openai",
-                base_url="https://api.openai.com/v1/chat/completions",
-                api_key=openai_key,
-                models=["gpt-3.5-turbo", "gpt-4"],
-                timeout_seconds=30.0,
-                max_retries=3,
-                retry_delay_seconds=1.0,
-                enabled=True,
-            )
-            self.providers.append(OpenAIProvider(openai_config))
-        
         # Mock provider (fallback)
         mock_config = ProviderConfig(
             provider_type=ProviderType.MOCK,
@@ -384,7 +324,7 @@ class LLMProviderRouter:
             api_key=None,
             models=["mock"],
             timeout_seconds=1.0,
-            max_retries=0,
+            max_retries=1,
             retry_delay_seconds=0.0,
             enabled=True,
         )

@@ -51,10 +51,13 @@ def render_runtime_banner() -> None:
     if ran_demo and not demo:
         desc = "Last result from demo session — toggle Demo mode for consistency"
 
-    # Check API health
+    # Check runtime health. In Streamlit-local mode this does not require a separate API server.
     api_ok = False
+    runtime_label = "RUNTIME"
     try:
-        api_ok = CampusOSClient(st.session_state.api_url).health().get("status") == "healthy"
+        health = CampusOSClient(st.session_state.api_url).health()
+        api_ok = health.get("status") == "healthy"
+        runtime_label = "LOCAL" if health.get("runtime") == "streamlit-local" else "API"
     except Exception:
         pass
 
@@ -73,7 +76,7 @@ def render_runtime_banner() -> None:
     
     # Active provider badge
     if active_provider and active_provider != "unknown":
-        provider_color = "#34d399" if active_provider == "groq" else "#a78bfa" if active_provider == "openai" else "#94a3b8"
+        provider_color = "#34d399" if active_provider == "groq" else "#94a3b8"
         badges.append(f'<span style="background:rgba({int(provider_color[1:3],16)},{int(provider_color[3:5],16)},{int(provider_color[5:7],16)},0.2);color:{provider_color};padding:2px 8px;border-radius:4px;font-size:0.65rem;font-weight:600;">{active_provider.upper()}</span>')
     
     # Model size badge
@@ -87,7 +90,7 @@ def render_runtime_banner() -> None:
     
     # API status badge
     api_color = "#34d399" if api_ok else "#f87171"
-    api_label = "API ONLINE" if api_ok else "API OFFLINE"
+    api_label = f"{runtime_label} ONLINE" if api_ok else f"{runtime_label} OFFLINE"
     badges.append(f'<span style="background:rgba({int(api_color[1:3],16)},{int(api_color[3:5],16)},{int(api_color[5:7],16)},0.2);color:{api_color};padding:2px 8px;border-radius:4px;font-size:0.65rem;font-weight:600;">{api_label}</span>')
     
     # Latency badge if available

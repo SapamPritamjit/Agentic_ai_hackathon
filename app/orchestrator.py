@@ -30,6 +30,16 @@ Agents: finance, academic, career, housing, government, travel.
 No markdown."""
 
 
+DEMO_ACTIONS = {
+    "finance": ["budget_created", "savings_analyzed"],
+    "housing": ["accommodation_detected", "map_listings", "routes"],
+    "career": ["requirements_extracted", "internships_found", "roadmap_created"],
+    "academic": ["study_plan_created", "course_recommendations"],
+    "government": ["scholarship_search", "schemes_found"],
+    "travel": ["routes_planned"],
+}
+
+
 def _keyword_intents(user_input: str, intents: list) -> list:
     user_lower = user_input.lower()
     intents = list(dict.fromkeys(intents))
@@ -94,6 +104,51 @@ class Orchestrator:
     def _status_chip(self, agent: str, state: str, detail: str = "") -> dict:
         return {"agent": agent, "state": state, "detail": detail}
 
+    def _student_summary(self, user_input: str, executed: set[str], results: dict, user_ctx) -> str:
+        def ascii_money(value: str) -> str:
+            return (
+                str(value)
+                .replace("₹", "Rs ")
+                .replace("\u00e2\u201a\u00b9", "Rs ")
+                .replace("–", "-")
+                .replace("—", "-")
+                .replace("\u00e2\u20ac\u201c", "-")
+                .replace("\u00e2\u20ac\u201d", "-")
+            )
+
+        city = user_ctx.city or "your city"
+        university = user_ctx.university or "your campus"
+        course = user_ctx.course or "your course"
+        budget = int(user_ctx.monthly_budget or 0)
+
+        parts = []
+        housing = (results.get("housing") or {}).get("data", {})
+        listings = housing.get("listings") or []
+        if listings:
+            rent = ascii_money(listings[0].get("rent_inr") or "student-budget rent")
+            parts.append(f"shortlisted {len(listings)} PG/hostel options near {university} in {city}, starting around {rent}")
+
+        government = (results.get("government") or {}).get("data", {})
+        scholarships = government.get("scholarships") or []
+        if scholarships:
+            parts.append(f"found {len(scholarships)} scholarship paths, including {scholarships[0].get('name', 'NSP/Post-Matric aid')}")
+
+        career = (results.get("career") or {}).get("data", {})
+        internships = career.get("internships") or []
+        if internships:
+            parts.append(f"matched {len(internships)} internship leads in {city}, led by {internships[0].get('title', 'an internship role')}")
+
+        academic = (results.get("academic") or {}).get("data", {})
+        plan_title = academic.get("title") or f"an AI/ML upskilling plan for {course}"
+        if "academic" in executed:
+            parts.append(f"built {plan_title}")
+
+        if not parts:
+            return f"CampusOS ran {len(executed)} agents for your {course} plan in {city}."
+
+        budget_note = f" within your Rs {budget:,}/month budget" if budget else ""
+        return "CampusOS " + "; ".join(parts) + budget_note + "."
+
     async def _classify_intent(self, user_input: str, demo_run: bool = False) -> dict:
         # Use model router to select appropriate model for intent classification
         model_config = self.model_router.select_model("orchestrator")
@@ -136,6 +191,24 @@ class Orchestrator:
         runtime_state = "LIVE"
         fallback_used = False
         warnings = []
+
+        if demo_run:
+            data = self.agents[agent_name].contextual_default(user_id)
+            agent_status[agent_name] = self._status_chip(agent_name, "success", "Demo data ready")
+            return {
+                "agent": agent_name,
+                "status": "success",
+                "data": data,
+                "actions_taken": DEMO_ACTIONS.get(agent_name, ["demo_data_ready"]),
+                "_fallback": True,
+                "runtime_state": {
+                    "state": "DEMO",
+                    "provider": "contextual-demo",
+                    "fallback_used": True,
+                    "latency_ms": 0,
+                    "warnings": [],
+                },
+            }
         
         try:
             # Pass model config to agent for model selection
@@ -220,17 +293,30 @@ class Orchestrator:
                 },
             }
 
-    async def route_and_execute(self, user_id: str, user_input: str, force_demo: bool = False) -> dict:
+    async def route_and_execute(
+        self,
+        user_id: str,
+        user_input: str,
+        force_demo: bool = False,
+        selected_model: str | None = None,
+    ) -> dict:
         import time
         start_time = time.time()
         
+        if selected_model:
+            self.model_router.set_preferred_model(selected_model)
+
         # Create observability trace
         observability = get_observability_system()
         trace = observability.create_trace(
             user_id=user_id,
             endpoint="orchestrator_route_and_execute",
             method="POST",
-            metadata={"user_input_length": len(user_input), "force_demo": force_demo},
+            metadata={
+                "user_input_length": len(user_input),
+                "force_demo": force_demo,
+                "selected_model": selected_model or "auto",
+            },
         )
         
         demo_run = self.settings.demo_mode or force_demo
@@ -320,15 +406,19 @@ class Orchestrator:
                 logger.error(f"Negotiation failed: {e}")
         
         summary = intent.get("summary", "")
-        if not self.settings.demo_mode:
+        if demo_run:
+            summary = self._student_summary(user_input, executed, results, user_ctx)
+        elif not self.settings.demo_mode:
             try:
                 summary = await LLMFactory.think_fast(
                     f"One sentence summary for student. Agents: {list(executed)}. Task: {user_input[:300]}",
                     "Return plain text only, max 2 sentences.",
                     max_tokens=120,
                 )
+                if "mock response for testing purposes" in summary.lower():
+                    summary = self._student_summary(user_input, executed, results, user_ctx)
             except Exception:
-                summary = f"CampusOS ran {len(executed)} agents successfully."
+                summary = self._student_summary(user_input, executed, results, user_ctx)
 
         elapsed_seconds = time.time() - start_time
         

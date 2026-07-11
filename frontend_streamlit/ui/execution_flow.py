@@ -26,7 +26,12 @@ def run_with_live_flow(client, uid: str, task: str, demo: bool) -> tuple[dict, d
         status.update(label="Executing multi-agent pipeline…", state="running")
 
         try:
-            result = client.run_task(uid, task, demo=demo)
+            result = client.run_task(
+                uid,
+                task,
+                demo=demo,
+                groq_model=st.session_state.get("groq_model", "auto"),
+            )
             formatted = client.get_formatted(uid)
         except Exception as exc:
             status.update(label="Execution failed", state="error")

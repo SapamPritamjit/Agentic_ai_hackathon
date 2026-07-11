@@ -21,13 +21,18 @@ def _check_api(base_url: str) -> dict:
 def render_settings_page() -> None:
     render_section_header("Settings", "System health & developer controls", "⚙️")
 
-    base = st.session_state.get("api_url", "http://127.0.0.1:8000").rstrip("/")
-    new_url = st.text_input("API URL", value=base, key="settings_api_url")
+    base = st.session_state.get("api_url", "local").rstrip("/")
+    new_url = st.text_input(
+        "Runtime or API URL",
+        value=base,
+        key="settings_api_url",
+        help="Use 'local' on Streamlit Cloud, or paste a hosted FastAPI URL.",
+    )
     c1, c2 = st.columns(2)
     with c1:
-        if st.button("Save API URL", use_container_width=True):
-            st.session_state.api_url = new_url.rstrip("/")
-            st.success("API URL saved")
+        if st.button("Save runtime", use_container_width=True):
+            st.session_state.api_url = new_url.strip().rstrip("/")
+            st.success("Runtime saved")
     with c2:
         if st.button("Run diagnostics", use_container_width=True):
             st.session_state.run_diagnostics = True
@@ -37,15 +42,18 @@ def render_settings_page() -> None:
     health = _check_api(st.session_state.api_url)
 
     if health.get("status") == "offline":
-        st.error(f"Backend unreachable: {health.get('error', 'unknown')}")
+        st.error(f"CampusOS runtime unreachable: {health.get('error', 'unknown')}")
     else:
-        st.success(f"Backend healthy · v{health.get('version', '?')}")
+        st.success(f"CampusOS runtime healthy · v{health.get('version', '?')} · {health.get('runtime', 'api')}")
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("API", health.get("status", "—"))
     m2.metric("LLM (Groq)", "Ready" if health.get("groq_configured") else "Not configured")
     m3.metric("Search (Tavily)", "Ready" if health.get("tavily_configured") else "Optional")
     m4.metric("Model", (health.get("model") or "—")[:20])
+    available_models = health.get("available_models") or []
+    if available_models:
+        st.caption("Available Groq models: " + ", ".join(available_models))
 
     st.markdown("---")
     render_section_header("AI & memory", icon="🧠")
@@ -73,6 +81,7 @@ def render_settings_page() -> None:
             st.write("**Python**", sys.version.split()[0])
             st.write("**CAMPUSOS_API_URL**", os.getenv("CAMPUSOS_API_URL", "(not set)"))
             st.write("**GROQ_API_KEY**", "set" if os.getenv("GROQ_API_KEY") else "missing")
+            st.write("**Selected Groq model**", st.session_state.get("groq_model", "auto"))
             try:
                 import folium
                 st.write("**folium**", folium.__version__)

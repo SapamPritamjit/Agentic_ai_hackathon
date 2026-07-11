@@ -6,7 +6,6 @@ Dual-layer memory for CampusOS:
 4. SHARED AGENT MEMORY (cross-agent context) — ChromaDB collection "shared"
 """
 
-import chromadb
 from datetime import datetime
 import json
 import logging
@@ -15,9 +14,14 @@ import warnings
 from app.core.config import get_settings
 from app.services.logging_stabilization import log_with_aggregation
 
-# Disable ChromaDB telemetry
-import chromadb.config
-chromadb.config.Settings(anonymized_telemetry=False)
+try:
+    import chromadb
+    import chromadb.config
+
+    # Disable ChromaDB telemetry
+    chromadb.config.Settings(anonymized_telemetry=False)
+except ImportError:
+    chromadb = None
 
 # Suppress ChromaDB PostHog telemetry errors
 logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
@@ -30,7 +34,13 @@ logger = logging.getLogger(__name__)
 
 class MemoryLayer:
     def __init__(self):
+        self._fallback_working = {}
+        self._fallback_archive = []
+        self._fallback_execution = []
+        self._fallback_shared = {}
         try:
+            if chromadb is None:
+                raise RuntimeError("chromadb is not installed")
             self.client = chromadb.PersistentClient(
                 path=get_settings().chroma_path,
             )
@@ -43,7 +53,7 @@ class MemoryLayer:
             # Shared agent memory: cross-agent context, planning
             self.shared = self.client.get_or_create_collection("shared_agent_memory")
         except Exception as e:
-            log_with_aggregation("error", f"Failed to initialize ChromaDB client: {e}", "chromadb_init")
+            log_with_aggregation("warning", f"ChromaDB unavailable, using in-memory fallback: {e}", "chromadb_init")
             # Fallback to in-memory storage
             self.working = None
             self.archive = None
@@ -67,7 +77,10 @@ class MemoryLayer:
     
     def store_working(self, user_id: str, key: str, data: dict) -> None:
         if self.working is None:
-            log_with_aggregation("warning", "ChromaDB not available, skipping store_working", "chromadb_unavailable")
+            self._fallback_working[(user_id, key)] = {
+                "data": data,
+                "timestamp": datetime.now().isoformat(),
+            }
             return
         try:
             self.working.add(
@@ -81,8 +94,7 @@ class MemoryLayer:
     def get_working(self, user_id: str, key: str) -> dict:
         """Retrieve current session data."""
         if self.working is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty dict", "chromadb_unavailable")
-            return {}
+            return self._fallback_working.get((user_id, key), {}).get("data", {})
         try:
             result = self.working.get(ids=[f"{user_id}_{key}"])
             if result["documents"]:
@@ -95,8 +107,11 @@ class MemoryLayer:
     def get_all_working(self, user_id: str) -> dict:
         """Get all working memory items for a user."""
         if self.working is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty dict", "chromadb_unavailable")
-            return {}
+            return {
+                key: item["data"]
+                for (stored_user_id, key), item in self._fallback_working.items()
+                if stored_user_id == user_id
+            }
         try:
             results = self.working.get(where={"user_id": user_id})
             data = {}
@@ -110,7 +125,9 @@ class MemoryLayer:
     def clear_working(self, user_id: str):
         """Clear working memory (e.g., when semester ends)."""
         if self.working is None:
-            log_with_aggregation("warning", "ChromaDB not available, skipping clear_working", "chromadb_unavailable")
+            for stored_key in list(self._fallback_working):
+                if stored_key[0] == user_id:
+                    del self._fallback_working[stored_key]
             return
         try:
             results = self.working.get(where={"user_id": user_id})
@@ -122,7 +139,17 @@ class MemoryLayer:
     def archive_working(self, user_id: str):
         """Move working memory to archive (e.g., semester complete)."""
         if self.working is None or self.archive is None:
-            log_with_aggregation("warning", "ChromaDB not available, skipping archive_working", "chromadb_unavailable")
+            for (stored_user_id, key), item in list(self._fallback_working.items()):
+                if stored_user_id != user_id:
+                    continue
+                self._fallback_archive.append({
+                    "user_id": user_id,
+                    "key": key,
+                    "data": item["data"],
+                    "stored_at": item["timestamp"],
+                    "archived_at": datetime.now().isoformat(),
+                })
+                del self._fallback_working[(stored_user_id, key)]
             return
         try:
             results = self.working.get(where={"user_id": user_id})
@@ -148,7 +175,12 @@ class MemoryLayer:
     def store_archive(self, user_id: str, key: str, data: dict):
         """Store permanent data — completed courses, past budgets."""
         if self.archive is None:
-            log_with_aggregation("warning", "ChromaDB not available, skipping store_archive", "chromadb_unavailable")
+            self._fallback_archive.append({
+                "user_id": user_id,
+                "key": key,
+                "data": data,
+                "stored_at": datetime.now().isoformat(),
+            })
             return
         try:
             doc_id = f"{user_id}_{key}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
@@ -167,8 +199,14 @@ class MemoryLayer:
     def search_archive(self, user_id: str, query: str, limit: int = 5) -> list:
         """Search long-term memory by query (semantic search via embeddings)."""
         if self.archive is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty list", "chromadb_unavailable")
-            return []
+            query_lower = (query or "").lower()
+            matches = [
+                item["data"]
+                for item in self._fallback_archive
+                if item["user_id"] == user_id
+                and (not query_lower or query_lower in json.dumps(item["data"]).lower())
+            ]
+            return matches[:limit]
         try:
             results = self.archive.query(
                 query_texts=[query],
@@ -186,8 +224,11 @@ class MemoryLayer:
     def get_archive_by_key(self, user_id: str, key: str, limit: int = 10) -> list:
         """Get archived items by key (e.g., 'budget', 'course')."""
         if self.archive is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty list", "chromadb_unavailable")
-            return []
+            return [
+                item["data"]
+                for item in self._fallback_archive
+                if item["user_id"] == user_id and item["key"] == key
+            ][:limit]
         try:
             results = self.archive.get(
                 where={"user_id": user_id, "key": key},
@@ -205,7 +246,18 @@ class MemoryLayer:
     def log_execution(self, user_id: str, task: str, agents: list, results: dict, runtime_status: dict):
         """Log execution with runtime status for session continuity."""
         if self.execution is None:
-            log_with_aggregation("warning", "ChromaDB not available, skipping log_execution", "chromadb_unavailable")
+            self._fallback_execution.append({
+                "execution_id": f"exec_{user_id}_{datetime.now().strftime('%Y%m%d%H%M%S')}",
+                "user_id": user_id,
+                "data": {
+                    "task": task,
+                    "agents": agents,
+                    "results": results,
+                    "runtime_status": runtime_status,
+                },
+                "timestamp": datetime.now().isoformat(),
+                "agent_count": len(agents),
+            })
             return
         try:
             execution_id = f"exec_{user_id}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
@@ -231,8 +283,18 @@ class MemoryLayer:
     def get_execution_history(self, user_id: str, limit: int = 10) -> list:
         """Get recent execution history for session continuity."""
         if self.execution is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty list", "chromadb_unavailable")
-            return []
+            history = [
+                {
+                    "execution_id": item["execution_id"],
+                    "data": item["data"],
+                    "timestamp": item["timestamp"],
+                    "agent_count": item["agent_count"],
+                }
+                for item in self._fallback_execution
+                if item["user_id"] == user_id
+            ]
+            history.sort(key=lambda x: x["timestamp"], reverse=True)
+            return history[:limit]
         try:
             results = self.execution.get(
                 where={"user_id": user_id},
@@ -265,7 +327,10 @@ class MemoryLayer:
     def store_shared_context(self, user_id: str, agent: str, context_key: str, data: dict):
         """Store shared context for cross-agent collaboration."""
         if self.shared is None:
-            log_with_aggregation("warning", "ChromaDB not available, skipping store_shared_context", "chromadb_unavailable")
+            self._fallback_shared[(user_id, agent, context_key)] = {
+                "data": data,
+                "updated_at": datetime.now().isoformat(),
+            }
             return
         try:
             doc_id = f"shared_{user_id}_{agent}_{context_key}"
@@ -285,7 +350,9 @@ class MemoryLayer:
     def get_shared_context(self, user_id: str, context_key: str) -> dict:
         """Get shared context across agents."""
         if self.shared is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty dict", "chromadb_unavailable")
+            for (stored_user_id, _agent, stored_key), item in self._fallback_shared.items():
+                if stored_user_id == user_id and stored_key == context_key:
+                    return item["data"]
             return {}
         try:
             results = self.shared.get(
@@ -301,8 +368,11 @@ class MemoryLayer:
     def get_all_shared_context(self, user_id: str) -> dict:
         """Get all shared context for a user."""
         if self.shared is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty dict", "chromadb_unavailable")
-            return {}
+            return {
+                f"{agent}_{context_key}": item["data"]
+                for (stored_user_id, agent, context_key), item in self._fallback_shared.items()
+                if stored_user_id == user_id
+            }
         try:
             results = self.shared.get(where={"user_id": user_id})
             context = {}
@@ -343,8 +413,16 @@ class MemoryLayer:
     def get_recent_interactions(self, user_id: str, limit: int = 5) -> list:
         """Get recent interactions from working memory only."""
         if self.working is None:
-            log_with_aggregation("warning", "ChromaDB not available, returning empty list", "chromadb_unavailable")
-            return []
+            interactions = []
+            for (stored_user_id, key), item in self._fallback_working.items():
+                if stored_user_id == user_id and "interaction_" in key:
+                    interactions.append({
+                        "key": key,
+                        "data": item["data"],
+                        "updated_at": item["timestamp"],
+                    })
+            interactions.sort(key=lambda x: x["updated_at"] or "", reverse=True)
+            return interactions[:limit]
         try:
             results = self.working.get(where={"user_id": user_id})
             interactions = []

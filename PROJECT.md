@@ -1,6 +1,6 @@
 # 🎓 CampusOS — Autonomous Agentic AI for Student Life
 
-> **One prompt. Five AI agents. Zero student effort.**
+> **One prompt. Six specialized AI agents. Zero student effort.**
 
 CampusOS is an **Agentic AI operating system** that autonomously manages the entire student lifecycle through collaborating AI agents. Built for Hackathon 2026.
 

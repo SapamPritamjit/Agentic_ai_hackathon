@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent.parent / "data" / "campusos.db"
+DB_PATH = Path(
+    os.getenv(
+        "CAMPUSOS_STREAMLIT_DB",
+        Path(__file__).resolve().parent.parent / "data" / "campusos.db",
+    )
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS profiles (

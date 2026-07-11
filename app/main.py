@@ -37,6 +37,7 @@ class TaskRequest(BaseModel):
     task: str = Field(..., min_length=3, max_length=8000)
     auto_execute: bool = True
     demo: bool = False
+    groq_model: Optional[str] = None
 
 
 class PermissionResponse(BaseModel):
@@ -96,6 +97,7 @@ async def health():
         "tavily_configured": bool(settings.tavily_api_key),
         "demo_mode": settings.demo_mode,
         "model": settings.groq_fast_model,
+        "available_models": settings.groq_model_options,
         "llm_providers": {
             "active_provider": active_provider,
             "provider_stats": provider_stats,
@@ -134,7 +136,12 @@ async def execute_task(request: TaskRequest):
 
     try:
         start = time.time()
-        result = await orchestrator.route_and_execute(user_id, task, force_demo=request.demo)
+        result = await orchestrator.route_and_execute(
+            user_id,
+            task,
+            force_demo=request.demo,
+            selected_model=request.groq_model,
+        )
         elapsed = round(time.time() - start, 1)
 
         return JSONResponse(content={

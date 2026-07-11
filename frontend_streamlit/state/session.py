@@ -15,10 +15,11 @@ def _profile_fingerprint(city, university, course, budget) -> str:
 
 def init_session() -> None:
     defaults = {
-        "api_url": os.getenv("CAMPUSOS_API_URL", "http://127.0.0.1:8000"),
+        "api_url": os.getenv("CAMPUSOS_API_URL", "local"),
         "user_id": "student_001",
         "nav_page": "Command Center",
         "demo_mode": False,
+        "groq_model": "auto",
         "show_raw": False,
         "compact_ui": False,
         "last_result": None,

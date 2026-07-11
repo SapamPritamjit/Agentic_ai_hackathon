@@ -6,6 +6,8 @@ import logging
 from enum import Enum
 from typing import Any
 
+from app.core.config import get_settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,21 +63,27 @@ class ModelRouter:
         self.current_data_source = DataSource.DEMO_RUNTIME if mode == RuntimeMode.DEMO else DataSource.LIVE_API
         self.latency_history: list[float] = []
         self.token_usage: dict[str, int] = {}
+        self.preferred_model_id: str | None = None
         
-        # Model configurations
+        settings = get_settings()
+
+        # Groq model configurations. Users can override this list with GROQ_MODEL_OPTIONS.
         self._models = {
             ModelSize.SMALL: [
-                ModelConfig("llama-3-8b", ModelSize.SMALL, "ollama", 2048, 0.7, 500, 0.0001),
-                ModelConfig("mistral-7b", ModelSize.SMALL, "ollama", 2048, 0.7, 600, 0.0001),
+                ModelConfig(settings.groq_fast_model, ModelSize.SMALL, "groq", 2048, 0.2, 700, 0.0001),
+                ModelConfig("llama-3.1-8b-instant", ModelSize.SMALL, "groq", 2048, 0.2, 700, 0.0001),
+                ModelConfig("llama3-8b-8192", ModelSize.SMALL, "groq", 2048, 0.2, 900, 0.0001),
+                ModelConfig("gemma2-9b-it", ModelSize.SMALL, "groq", 2048, 0.2, 900, 0.0001),
             ],
             ModelSize.MEDIUM: [
-                ModelConfig("llama-3-70b", ModelSize.MEDIUM, "ollama", 4096, 0.7, 2000, 0.001),
-                ModelConfig("mixtral-8x7b", ModelSize.MEDIUM, "ollama", 4096, 0.7, 1500, 0.0005),
+                ModelConfig("mixtral-8x7b-32768", ModelSize.MEDIUM, "groq", 4096, 0.2, 1500, 0.0005),
             ],
             ModelSize.LARGE: [
-                ModelConfig("llama-3-70b", ModelSize.LARGE, "ollama", 8192, 0.7, 3000, 0.002),
+                ModelConfig(settings.groq_deep_model, ModelSize.LARGE, "groq", 8192, 0.2, 3000, 0.002),
+                ModelConfig("llama-3.3-70b-versatile", ModelSize.LARGE, "groq", 8192, 0.2, 3000, 0.002),
             ],
         }
+        self._dedupe_models()
         
         # Agent-specific model preferences
         self._agent_preferences = {
@@ -90,6 +98,10 @@ class ModelRouter:
     
     def select_model(self, agent: str | None = None) -> ModelConfig:
         """Select appropriate model based on mode and agent."""
+        preferred = self._find_model(self.preferred_model_id)
+        if preferred:
+            return preferred
+
         # Determine target size based on mode
         if self.mode == RuntimeMode.DEMO:
             target_size = ModelSize.SMALL
@@ -112,6 +124,54 @@ class ModelRouter:
         
         # Return first available model (could add load balancing here)
         return models[0] if models else self._models[ModelSize.SMALL][0]
+
+    def set_preferred_model(self, model_id: str | None) -> None:
+        """Set a user-selected Groq model. Use None/auto for agent-optimized routing."""
+        clean = (model_id or "").strip()
+        self.preferred_model_id = None if clean.lower() in {"", "auto"} else clean
+        logger.info("Preferred Groq model set to: %s", self.preferred_model_id or "auto")
+
+    def get_available_models(self) -> list[dict[str, str]]:
+        """Return Groq models shown in the Streamlit selector."""
+        seen: set[str] = set()
+        out = [{"id": "auto", "label": "Auto - agent optimized", "size": "auto"}]
+        for size, models in self._models.items():
+            for model in models:
+                if model.model_id in seen:
+                    continue
+                seen.add(model.model_id)
+                out.append({
+                    "id": model.model_id,
+                    "label": f"{model.model_id} ({size.value})",
+                    "size": size.value,
+                })
+        for model_id in get_settings().groq_model_options:
+            if model_id not in seen:
+                out.append({"id": model_id, "label": f"{model_id} (custom)", "size": "custom"})
+                seen.add(model_id)
+        return out
+
+    def _find_model(self, model_id: str | None) -> ModelConfig | None:
+        if not model_id:
+            return None
+        for models in self._models.values():
+            for model in models:
+                if model.model_id == model_id:
+                    return model
+        if model_id in get_settings().groq_model_options:
+            return ModelConfig(model_id, ModelSize.SMALL, "groq", 4096, 0.2, 1200, 0.0005)
+        return None
+
+    def _dedupe_models(self) -> None:
+        for size, models in self._models.items():
+            seen: set[str] = set()
+            unique = []
+            for model in models:
+                if model.model_id in seen:
+                    continue
+                seen.add(model.model_id)
+                unique.append(model)
+            self._models[size] = unique
     
     def get_fallback_chain(self, agent: str | None = None) -> list[ModelConfig]:
         """Get fallback chain for model selection."""
@@ -153,6 +213,8 @@ class ModelRouter:
             "average_latency_ms": self.get_average_latency(),
             "total_calls": sum(self.token_usage.values()),
             "model_usage": self.token_usage.copy(),
+            "selected_model": self.preferred_model_id or "auto",
+            "available_models": self.get_available_models(),
         }
 
 
